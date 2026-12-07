@@ -6,3 +6,4 @@ whitenoise
 pillow
 requests
 djangorestframework
+django-cors-headers
