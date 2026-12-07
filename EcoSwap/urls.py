@@ -18,8 +18,12 @@ from profil.views import (
 urlpatterns = [
     path('admin/', admin.site.urls),
 
-    # halaman beranda dan katalog buatan najwa
+    # halaman beranda dan katalog
     path('', include('barang.urls')),
+
+    
+    # API untuk aplikasi mobile (modul 1: barang & wishlist)
+    path('api/', include('barang.api_urls')),
 
     # fitur chat dan notifikasi
     path('chat/', include('chat.urls')),
