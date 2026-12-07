@@ -112,8 +112,14 @@ class BarangSerializer(serializers.ModelSerializer):
         request = self.context.get('request')
         if not request:
             return set()
-        return {int(v) for v in request.data.getlist('hapus_foto') if str(v).isdigit()} \
-            if hasattr(request.data, 'getlist') else set()
+        nilai = request.data.getlist('hapus_foto') if hasattr(request.data, 'getlist') else []
+        ids = set()
+        for v in nilai:
+            # bisa dikirim berulang (hapus_foto=1&hapus_foto=2) atau dipisah koma (hapus_foto=1,2)
+            for bagian in str(v).split(','):
+                if bagian.strip().isdigit():
+                    ids.add(int(bagian.strip()))
+        return ids
 
     def _simpan_foto(self, barang):
         request = self.context.get('request')
