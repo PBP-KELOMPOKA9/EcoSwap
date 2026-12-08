@@ -28,7 +28,19 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     # halaman beranda dan katalog buatan najwa
     path('', include('barang.urls')),
-    # halaman login, register, logout, dan profil buatan nayput
+
+    
+    # API untuk aplikasi mobile (modul 1: barang & wishlist)
+    path('api/', include('barang.api_urls')),
+
+
+    # login & logout khusus aplikasi mobile (balasan JSON)
+    path('auth/', include('auth_mobile.urls')),
+
+    # fitur chat dan notifikasi
+    path('chat/', include('chat.urls')),
+
+    # halaman login, register, logout, dan profil
     path('login/', login_view, name='login'),
     path('register/', register_view, name='register'),
     path('logout/', logout_view, name='logout'),
