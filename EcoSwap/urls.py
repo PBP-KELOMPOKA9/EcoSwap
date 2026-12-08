@@ -22,8 +22,9 @@ urlpatterns = [
     path('', include('barang.urls')),
 
     
-    # API untuk aplikasi mobile (modul 1: barang & wishlist)
+    # API untuk aplikasi mobile
     path('api/', include('barang.api_urls')),
+    path('api/', include('lokasi.api_urls')),
 
 
     # login & logout khusus aplikasi mobile (balasan JSON)
