@@ -2,7 +2,8 @@ from django.conf import settings
 from django.db import models
 
 
-# Menghubungkan satu barang dengan pembeli dan penjual
+# Menghubungkan satu barang dengan pembeli dan penjual.
+# Menyimpan data percakapan antara pembeli dan penjual.
 class Conversation(models.Model):
     # Barang yang sedang dibicarakan
     barang = models.ForeignKey('barang.Barang', on_delete=models.CASCADE, related_name='percakapan',)
@@ -27,7 +28,7 @@ class Conversation(models.Model):
         return f'{self.pembeli} - {self.barang.judul}'
 
 
-# Menyimpan isi pesan dan siapa pengirimnya
+# Menyimpan isi pesan dan siapa pengirimnya.
 class Message(models.Model):
     # Percakapan tempat pesan ini dikirim
     percakapan = models.ForeignKey(Conversation, on_delete=models.CASCADE, related_name='pesan')
