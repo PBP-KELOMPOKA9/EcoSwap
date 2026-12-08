@@ -142,3 +142,19 @@ def api_toggle_like(request, ulasan_id):
         {'liked': liked, 'total_likes': ulasan.total_likes},
         status=status.HTTP_200_OK,
     )
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def api_ulasan_saya(request):
+    """Ulasan yang diterima pada barang milik user & ulasan yang pernah ditulis user."""
+    qs_diterima = Ulasan.objects.filter(barang__pemilik=request.user)
+    qs_diberikan = Ulasan.objects.filter(user=request.user).order_by('-tanggal_dibuat')
+    return Response(
+        {
+            'diterima': _build_ulasan_summary(qs_diterima, request),
+            'diberikan': UlasanSerializer(
+                qs_diberikan, many=True, context={'request': request}
+            ).data,
+        },
+        status=status.HTTP_200_OK,
+    )

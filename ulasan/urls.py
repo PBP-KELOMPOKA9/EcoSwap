@@ -11,6 +11,7 @@ urlpatterns = [
 
     path('api/barang/<int:barang_id>/', api_views.api_daftar_ulasan, name='api_daftar_ulasan'),
     path('api/user/<int:user_id>/', api_views.api_ulasan_by_user, name='api_ulasan_by_user'),
+    path('api/saya/', api_views.api_ulasan_saya, name='api_ulasan_saya'),
     path('api/<int:ulasan_id>/', api_views.api_detail_ulasan, name='api_detail_ulasan'),
     path('api/<int:ulasan_id>/like/', api_views.api_toggle_like, name='api_toggle_like'),
 ]
