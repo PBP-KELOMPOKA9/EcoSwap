@@ -19,13 +19,14 @@ def home(request):
     # Ambil filter kategori jika ada diklik
     kategori_filter = request.GET.get('kategori', '')
     
+    # Inisialisasi barang yang akan ditampilkan
     barang_qs = (
         Barang.objects.filter(status=Barang.Status.TERSEDIA)
-        .select_related('pemilik')
+        .select_related('lokasi') # Sekalian ambil lokasi dan foto
         .prefetch_related('foto')
     )
     
-    if kategori_filter in Barang.Kategori.values:
+    if kategori_filter in Barang.Kategori.values: # Nambah kategori
         barang_qs = barang_qs.filter(kategori=kategori_filter)
         
     # Ambil 8 barang untuk tampilan 2 baris x 4 kolom
@@ -45,6 +46,7 @@ PILIHAN_URUT = {
     'terbaru': ('Terbaru', ['-created_at']),
     'termurah': ('Termurah', ['harga', '-created_at']),
     'termahal': ('Termahal', ['-harga', '-created_at']),
+    
 }
 
 
@@ -158,6 +160,11 @@ def tambah(request):
     
     if request.method == 'POST':
         form = BarangForm(request.POST, request.FILES)
+        jumlahBarang = Barang.objects.filter(pemilik = request.user)
+        if jumlahBarang > 20:
+            messages.error("tidak bisa menambahkan barang karena sudah memenuhi batas")
+            return redirect (barang)
+        
         if form.is_valid():
             barang = form.save(commit=False)
             barang.pemilik = request.user
@@ -241,6 +248,8 @@ def edit(request, pk):
                 )
                 barang.lokasi = lokasi_obj
             barang.save()
+            # commit=False tidak menyimpan foto, jadi foto baru/dihapus diproses di sini.
+            form.simpan_foto(barang)
 
             messages.success(request, 'Perubahan berhasil disimpan.')
             return redirect(barang)
@@ -335,6 +344,13 @@ def toggle_wishlist(request, pk):
         return redirect(login_url)
 
     barang = get_object_or_404(Barang, pk=pk)
+
+    if barang.pemilik == request.user:
+        messages.error("Tidak Boleh menambahkan barang sendiri ke dalam wishlist")
+        if is_ajax:
+            return JsonResponse({'barang': barang}, status=401)
+        return redirect(request, 'barang:katalog')
+
     item, dibuat = Wishlist.objects.get_or_create(user=request.user, barang=barang)
     if not dibuat:
         item.delete()
