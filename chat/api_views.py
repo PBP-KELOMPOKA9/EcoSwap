@@ -4,18 +4,30 @@ from django.utils import timezone
 from django.db.models import Q
 
 from rest_framework import status
-from rest_framework.decorators import (api_view, permission_classes,)
+from rest_framework.authentication import TokenAuthentication
+from rest_framework.decorators import (
+    api_view,
+    authentication_classes,
+    permission_classes,
+)
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from barang.authentication import CsrfExemptSessionAuthentication
 from .models import Conversation, Message, Notification
 from barang.models import Barang
 from .serializers import (ConversationSerializer, MessageSerializer, NotificationSerializer)
+
+CHAT_AUTHENTICATION_CLASSES = [
+    CsrfExemptSessionAuthentication,
+    TokenAuthentication,
+]
 
 
 # === AUTHENTICATION ===
 
 @api_view(["POST"])
+@authentication_classes(CHAT_AUTHENTICATION_CLASSES)
 @permission_classes([IsAuthenticated])
 def api_logout(request):
     if request.auth is not None:
@@ -27,6 +39,7 @@ def api_logout(request):
 # === CONVERSATION API ===
 
 @api_view(['GET'])
+@authentication_classes(CHAT_AUTHENTICATION_CLASSES)
 @permission_classes([IsAuthenticated])
 def api_daftar_percakapan(request):
     percakapan = Conversation.objects.filter(
@@ -39,6 +52,7 @@ def api_daftar_percakapan(request):
 
 
 @api_view(['POST'])
+@authentication_classes(CHAT_AUTHENTICATION_CLASSES)
 @permission_classes([IsAuthenticated])
 def api_mulai_percakapan(request, barang_id):
     barang = get_object_or_404(Barang, pk=barang_id)
@@ -68,6 +82,7 @@ def api_mulai_percakapan(request, barang_id):
 # === MESSAGE API ===
 
 @api_view(['GET', 'POST'])
+@authentication_classes(CHAT_AUTHENTICATION_CLASSES)
 @permission_classes([IsAuthenticated])
 def api_pesan(request, percakapan_id):
     percakapan = get_object_or_404(
@@ -135,6 +150,7 @@ def api_pesan(request, percakapan_id):
 # === NOTIFICATION API ===
 
 @api_view(['GET'])
+@authentication_classes(CHAT_AUTHENTICATION_CLASSES)
 @permission_classes([IsAuthenticated])
 def api_daftar_notifikasi(request):
     notifikasi = Notification.objects.filter(penerima=request.user).select_related('pesan', 'pesan__pengirim')
@@ -143,6 +159,7 @@ def api_daftar_notifikasi(request):
     return Response({'notifikasi': serializer.data})
 
 @api_view(['PATCH'])
+@authentication_classes(CHAT_AUTHENTICATION_CLASSES)
 @permission_classes([IsAuthenticated])
 def api_tandai_notifikasi_dibaca(request, notifikasi_id):
     notifikasi = get_object_or_404(Notification, id=notifikasi_id, penerima=request.user)
