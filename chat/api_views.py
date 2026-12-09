@@ -9,6 +9,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from .models import Conversation, Message, Notification
+from barang.models import Barang
 from .serializers import (ConversationSerializer, MessageSerializer, NotificationSerializer)
 
 
@@ -35,6 +36,33 @@ def api_daftar_percakapan(request):
     serializer = ConversationSerializer(percakapan, many=True)
 
     return Response({'percakapan': serializer.data})
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def api_mulai_percakapan(request, barang_id):
+    barang = get_object_or_404(Barang, pk=barang_id)
+
+    # Pengguna tidak boleh memulai chat dengan dirinya sendiri.
+    if barang.pemilik == request.user:
+        return Response(
+            {'error': 'Kamu tidak bisa memulai chat dengan barang milik sendiri.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    # Ambil percakapan yang sudah ada atau buat percakapan baru.
+    percakapan, dibuat = Conversation.objects.get_or_create(
+        barang=barang,
+        pembeli=request.user,
+        defaults={'penjual': barang.pemilik}
+    )
+
+    serializer = ConversationSerializer(percakapan)
+
+    return Response(
+        serializer.data,
+        status=status.HTTP_201_CREATED if dibuat else status.HTTP_200_OK
+    )
 
 
 # === MESSAGE API ===
