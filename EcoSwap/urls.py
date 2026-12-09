@@ -53,7 +53,6 @@ urlpatterns = [
     # ulasan dan lokasi
     path('ulasan/', include('ulasan.urls')),
     path('lokasi/', include('lokasi.urls')),
-    path('api/lokasi/', include('lokasi.api_urls')),
 ]
 
 if settings.DEBUG:
