@@ -160,10 +160,10 @@ def tambah(request):
     
     if request.method == 'POST':
         form = BarangForm(request.POST, request.FILES)
-        jumlahBarang = Barang.objects.filter(pemilik = request.user)
-        if jumlahBarang > 20:
-            messages.error("tidak bisa menambahkan barang karena sudah memenuhi batas")
-            return redirect (barang)
+        jumlahBarang = Barang.objects.filter(pemilik = request.user).count()
+        if jumlahBarang >= 20:
+            messages.error(request, "Tidak bisa menambahkan barang karena sudah memenuhi batas")
+            return redirect ('barang:katalog')
         
         if form.is_valid():
             barang = form.save(commit=False)
