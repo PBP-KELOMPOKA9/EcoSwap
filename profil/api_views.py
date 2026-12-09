@@ -34,6 +34,11 @@ def _ringkas_barang(barang):
         'status': barang.status,
         'status_label': barang.get_status_display(),
         'foto_url': foto.gambar.url if foto else '',
+        'metode_pengambilan_label': barang.get_metode_pengambilan_display(),
+        'lokasi': (
+            {'nama_tempat': barang.lokasi.nama_tempat, 'alamat_lengkap': barang.lokasi.alamat_lengkap}
+            if barang.lokasi_id else None
+        ),
     }
 
 
@@ -56,10 +61,11 @@ def _aksi_tersedia(transaksi, user):
     if transaksi.pemohon_id == user.id and transaksi.status in ('diajukan', 'diterima'):
         aksi.append('batalkan')
     if transaksi.status == 'diterima':
-        if _perlu_bayar(transaksi) and not transaksi.dibayar_pada:
-            # barang jual: pembeli harus konfirmasi pembayaran dulu sebelum bisa selesai
-            if transaksi.pemohon_id == user.id:
+        if _perlu_bayar(transaksi) and not transaksi.pembayaran_lunas:
+            if transaksi.pemohon_id == user.id and not transaksi.dibayar_pada:
                 aksi.append('bayar')
+            if transaksi.pemilik_id == user.id and transaksi.dibayar_pada:
+                aksi.append('konfirmasi_bayar')
         elif user.id in (transaksi.pemilik_id, transaksi.pemohon_id):
             aksi.append('selesai')
     return aksi
@@ -70,12 +76,23 @@ def _perlu_bayar(transaksi):
 
 
 def _info_pembayaran(transaksi):
+    if not _perlu_bayar(transaksi):
+        tahap = 'tidak_perlu'
+    elif transaksi.pembayaran_lunas:
+        tahap = 'lunas'
+    elif transaksi.dibayar_pada:
+        tahap = 'menunggu_konfirmasi'
+    else:
+        tahap = 'belum_bayar'
     return {
         'perlu': _perlu_bayar(transaksi),
-        'lunas': transaksi.dibayar_pada is not None,
+        'tahap': tahap,
+        'lunas': transaksi.pembayaran_lunas,
         'metode': transaksi.metode_pembayaran,
         'metode_label': transaksi.get_metode_pembayaran_display() if transaksi.metode_pembayaran else '',
         'total': transaksi.barang.harga if _perlu_bayar(transaksi) else 0,
+        'bukti_url': _url_media(None, transaksi.bukti_pembayaran),
+        'catatan': transaksi.catatan_pembayaran or '',
         'dibayar_pada': transaksi.dibayar_pada.isoformat() if transaksi.dibayar_pada else None,
     }
 
@@ -218,12 +235,13 @@ def api_ajukan_transaksi(request, barang_id):
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
+@parser_classes([MultiPartParser, FormParser, JSONParser])
 def api_ubah_status_transaksi(request, transaksi_id, aksi):
     transaksi = get_object_or_404(Transaksi, pk=transaksi_id)
     user = request.user
 
-    if aksi == 'selesai' and transaksi.status == 'diterima' and _perlu_bayar(transaksi) and not transaksi.dibayar_pada:
-        return Response({'detail': 'Menunggu pembeli menyelesaikan pembayaran.'},
+    if aksi == 'selesai' and transaksi.status == 'diterima' and _perlu_bayar(transaksi) and not transaksi.pembayaran_lunas:
+        return Response({'detail': 'Pembayaran belum lunas.'},
                         status=status.HTTP_400_BAD_REQUEST)
     if aksi not in _aksi_tersedia(transaksi, user):
         return Response({'detail': 'Aksi ini tidak bisa dilakukan untuk transaksi ini.'},
@@ -235,14 +253,32 @@ def api_ubah_status_transaksi(request, transaksi_id, aksi):
         if metode not in dict(Transaksi.METODE_PEMBAYARAN_CHOICES):
             return Response({'detail': 'Pilih metode pembayaran terlebih dahulu.'},
                             status=status.HTTP_400_BAD_REQUEST)
+        bukti = request.FILES.get('bukti')
+        if metode != 'cod' and not bukti:
+            return Response({'detail': 'Unggah foto bukti pembayaran dulu ya.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if bukti and bukti.size > 5 * 1024 * 1024:
+            return Response({'detail': 'Ukuran bukti maksimal 5 MB.'},
+                            status=status.HTTP_400_BAD_REQUEST)
         transaksi.metode_pembayaran = metode
+        transaksi.catatan_pembayaran = (request.data.get('catatan') or '').strip()[:300]
+        if bukti:
+            transaksi.bukti_pembayaran = bukti
         transaksi.dibayar_pada = timezone.now()
+        transaksi.pembayaran_lunas = metode == 'cod'  # cod dibayar tunai saat ketemu
         transaksi.save()
         data = _serialisasi_transaksi(transaksi, user)
         data['message'] = (
             'Siap! Siapkan uang pas saat bertemu pemilik.' if metode == 'cod'
-            else 'Pembayaran berhasil dikonfirmasi.'
+            else 'Bukti terkirim, menunggu pemilik mengecek pembayaran.'
         )
+        return Response(data)
+
+    if aksi == 'konfirmasi_bayar':
+        transaksi.pembayaran_lunas = True
+        transaksi.save()
+        data = _serialisasi_transaksi(transaksi, user)
+        data['message'] = 'Pembayaran dikonfirmasi lunas. Atur serah terima dengan pembeli.'
         return Response(data)
 
     if aksi == 'terima':
@@ -274,4 +310,18 @@ def api_ubah_status_transaksi(request, transaksi_id, aksi):
 
     data = _serialisasi_transaksi(transaksi, user)
     data['message'] = pesan
+    return Response(data)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def api_detail_transaksi(request, transaksi_id):
+    transaksi = get_object_or_404(
+        Transaksi.objects.select_related('barang', 'pemohon', 'pemilik'), pk=transaksi_id
+    )
+    if request.user.id not in (transaksi.pemilik_id, transaksi.pemohon_id):
+        return Response({'detail': 'Kamu tidak punya akses ke transaksi ini.'},
+                        status=status.HTTP_403_FORBIDDEN)
+    data = _serialisasi_transaksi(transaksi, request.user)
+    data['created_at'] = transaksi.created_at.isoformat()
     return Response(data)
