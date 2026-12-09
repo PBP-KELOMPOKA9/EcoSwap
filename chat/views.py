@@ -13,6 +13,7 @@ from .models import Conversation, Message, Notification
 
 @login_required
 def daftar_percakapan(request):
+
     percakapan = Conversation.objects.filter(
         Q(pembeli=request.user) | Q(penjual=request.user)
     ).select_related('barang', 'pembeli', 'penjual')
@@ -138,7 +139,20 @@ def detail_percakapan(request, percakapan_id):
 
             return redirect('chat:detail', percakapan_id=percakapan.pk,)
 
-    # Ambil pesan untuk ditampilkan, baik pada GET maupun POST
+    Message.objects.filter(
+        percakapan=percakapan
+    ).exclude(
+        pengirim=request.user
+    ).filter(
+        dibaca_pada__isnull=True
+    ).update(dibaca_pada=timezone.now())
+
+    Notification.objects.filter(
+        penerima=request.user,
+        pesan__percakapan=percakapan,
+        sudah_dibaca=False
+    ).update(sudah_dibaca=True)
+
     pesan_list = percakapan.pesan.select_related('pengirim').all()
 
     percakapan_list = Conversation.objects.filter(
@@ -171,3 +185,10 @@ def tandai_notifikasi_dibaca(request, notifikasi_id):
         'success': True,
         'jumlah_belum_dibaca': jumlah_belum_dibaca
     })
+
+@login_required
+def countConversation(request):
+    jumlah = Conversation.objects.filter(
+        Q(pembeli=request.user) | Q(penjual=request.user)).count()
+
+    return JsonResponse({'jumlahRequest': jumlah}, status=200,)

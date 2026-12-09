@@ -44,6 +44,19 @@ class Transaksi(models.Model):
     pemilik = models.ForeignKey(User, on_delete=models.CASCADE, related_name='transaksi_masuk')
     pesan = models.TextField(blank=True, null=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='diajukan')
+    
+    # pembayaran simulasi (khusus barang tipe jual)
+        # pembayaran simulasi (khusus barang tipe jual)
+    METODE_PEMBAYARAN_CHOICES = [
+        ('cod', 'Bayar di Tempat (COD)'),
+        ('transfer', 'Transfer Bank'),
+        ('ewallet', 'E-Wallet'),
+    ]
+    metode_pembayaran = models.CharField(max_length=20, choices=METODE_PEMBAYARAN_CHOICES, blank=True, default='')
+    bukti_pembayaran = models.ImageField(upload_to='bukti_bayar/', blank=True, null=True)
+    catatan_pembayaran = models.TextField(blank=True, default='')
+    dibayar_pada = models.DateTimeField(blank=True, null=True)  # waktu pembeli kirim pembayaran
+    pembayaran_lunas = models.BooleanField(default=False)  # sudah dicek pemilik (cod langsung lunas)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
