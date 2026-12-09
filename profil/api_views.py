@@ -1,5 +1,6 @@
 from django.db.models import Avg, Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes, parser_classes
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
@@ -54,9 +55,29 @@ def _aksi_tersedia(transaksi, user):
         aksi += ['terima', 'tolak']
     if transaksi.pemohon_id == user.id and transaksi.status in ('diajukan', 'diterima'):
         aksi.append('batalkan')
-    if transaksi.status == 'diterima' and user.id in (transaksi.pemilik_id, transaksi.pemohon_id):
-        aksi.append('selesai')
+    if transaksi.status == 'diterima':
+        if _perlu_bayar(transaksi) and not transaksi.dibayar_pada:
+            # barang jual: pembeli harus konfirmasi pembayaran dulu sebelum bisa selesai
+            if transaksi.pemohon_id == user.id:
+                aksi.append('bayar')
+        elif user.id in (transaksi.pemilik_id, transaksi.pemohon_id):
+            aksi.append('selesai')
     return aksi
+
+
+def _perlu_bayar(transaksi):
+    return transaksi.barang.tipe == 'jual' and transaksi.barang.harga > 0
+
+
+def _info_pembayaran(transaksi):
+    return {
+        'perlu': _perlu_bayar(transaksi),
+        'lunas': transaksi.dibayar_pada is not None,
+        'metode': transaksi.metode_pembayaran,
+        'metode_label': transaksi.get_metode_pembayaran_display() if transaksi.metode_pembayaran else '',
+        'total': transaksi.barang.harga if _perlu_bayar(transaksi) else 0,
+        'dibayar_pada': transaksi.dibayar_pada.isoformat() if transaksi.dibayar_pada else None,
+    }
 
 
 def _serialisasi_transaksi(transaksi, user):
@@ -70,6 +91,7 @@ def _serialisasi_transaksi(transaksi, user):
         'pemohon': _ringkas_user(transaksi.pemohon),
         'pemilik': _ringkas_user(transaksi.pemilik),
         'aksi': _aksi_tersedia(transaksi, user),
+        'pembayaran': _info_pembayaran(transaksi),
         'created_at': transaksi.created_at.isoformat(),
         'updated_at': transaksi.updated_at.isoformat(),
     }
@@ -200,11 +222,29 @@ def api_ubah_status_transaksi(request, transaksi_id, aksi):
     transaksi = get_object_or_404(Transaksi, pk=transaksi_id)
     user = request.user
 
+    if aksi == 'selesai' and transaksi.status == 'diterima' and _perlu_bayar(transaksi) and not transaksi.dibayar_pada:
+        return Response({'detail': 'Menunggu pembeli menyelesaikan pembayaran.'},
+                        status=status.HTTP_400_BAD_REQUEST)
     if aksi not in _aksi_tersedia(transaksi, user):
         return Response({'detail': 'Aksi ini tidak bisa dilakukan untuk transaksi ini.'},
                         status=status.HTTP_400_BAD_REQUEST)
 
     barang = transaksi.barang
+    if aksi == 'bayar':
+        metode = (request.data.get('metode') or '').strip()
+        if metode not in dict(Transaksi.METODE_PEMBAYARAN_CHOICES):
+            return Response({'detail': 'Pilih metode pembayaran terlebih dahulu.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        transaksi.metode_pembayaran = metode
+        transaksi.dibayar_pada = timezone.now()
+        transaksi.save()
+        data = _serialisasi_transaksi(transaksi, user)
+        data['message'] = (
+            'Siap! Siapkan uang pas saat bertemu pemilik.' if metode == 'cod'
+            else 'Pembayaran berhasil dikonfirmasi.'
+        )
+        return Response(data)
+
     if aksi == 'terima':
         if barang.status != 'tersedia':
             return Response({'detail': 'Barang ini sudah dipesan orang lain.'},
