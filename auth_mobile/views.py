@@ -1,9 +1,16 @@
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.models import User
 from django.http import JsonResponse
-from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_POST
+from django.middleware.csrf import get_token
+from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
+from django.views.decorators.http import require_GET, require_POST
 import json
+
+
+@ensure_csrf_cookie
+@require_GET
+def csrf_token_mobile(request):
+    return JsonResponse({'csrfToken': get_token(request)})
 
 
 # endpoint login/logout khusus aplikasi mobile (pbp_django_auth butuh balasan JSON)

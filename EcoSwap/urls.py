@@ -22,8 +22,9 @@ urlpatterns = [
     path('', include('barang.urls')),
 
     
-    # API untuk aplikasi mobile (modul 1: barang & wishlist)
+    # API untuk aplikasi mobile
     path('api/', include('barang.api_urls')),
+    path('api/', include('lokasi.api_urls')),
 
         # API untuk aplikasi mobile (modul 2: profil & transaksi)
     path('api/', include('profil.api_urls')),
@@ -52,7 +53,6 @@ urlpatterns = [
     # ulasan dan lokasi
     path('ulasan/', include('ulasan.urls')),
     path('lokasi/', include('lokasi.urls')),
-    path('api/lokasi/', include('lokasi.api_urls')),
 ]
 
 if settings.DEBUG:
