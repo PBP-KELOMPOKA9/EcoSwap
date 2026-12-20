@@ -1,7 +1,9 @@
+from EcoSwap import settings
+from lokasi.models import Lokasi
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db.models import Count, F, Q
+from django.db.models import Avg, Count, F, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -11,11 +13,40 @@ from django.views.decorators.http import require_POST
 from .forms import BarangForm, StatusForm
 from .models import Barang, Wishlist
 
+def home(request):
+    total_tersedia = Barang.objects.filter(status=Barang.Status.TERSEDIA).count()
+    
+    # Ambil filter kategori jika ada diklik
+    kategori_filter = request.GET.get('kategori', '')
+    
+    # Inisialisasi barang yang akan ditampilkan
+    barang_qs = (
+        Barang.objects.filter(status=Barang.Status.TERSEDIA)
+        .select_related('lokasi') # Sekalian ambil lokasi dan foto
+        .prefetch_related('foto')
+    )
+    
+    if kategori_filter in Barang.Kategori.values: # Nambah kategori
+        barang_qs = barang_qs.filter(kategori=kategori_filter)
+        
+    # Ambil 8 barang untuk tampilan 2 baris x 4 kolom
+    barang_list = barang_qs[:8]
+    wishlist_ids = _wishlist_ids(request.user)
+    return render(request, 'home.html', {
+        'total_tersedia': total_tersedia,
+        'barang_list': barang_list,
+        'wishlist_ids': wishlist_ids,
+        'kategori_filter': kategori_filter,
+        'kategori_choices': Barang.Kategori.choices,
+        'nav_aktif': 'beranda',
+    })
+
 PER_HALAMAN = 12
 PILIHAN_URUT = {
     'terbaru': ('Terbaru', ['-created_at']),
     'termurah': ('Termurah', ['harga', '-created_at']),
     'termahal': ('Termahal', ['-harga', '-created_at']),
+    
 }
 
 
@@ -99,9 +130,22 @@ def detail(request, pk):
         .prefetch_related('foto')[:4]
     )
 
+    # Jembatan ke Modul 4 (Ulasan): ringkasan ulasan barang ini dan rating pemiliknya.
+    ulasan_qs = barang.daftar_ulasan.select_related('user')
+    ringkasan = ulasan_qs.aggregate(rata=Avg('rating'), total=Count('id'))
+    rating_pemilik = Barang.objects.filter(pemilik=barang.pemilik).aggregate(
+        rata=Avg('daftar_ulasan__rating'), total=Count('daftar_ulasan')
+    )
+
     context = {
         'barang': barang,
         'fotos': list(barang.foto.all()),
+        'ulasan_rata': round(ringkasan['rata'], 1) if ringkasan['rata'] else None,
+        'ulasan_bintang': round(ringkasan['rata'] or 0),
+        'ulasan_total': ringkasan['total'],
+        'ulasan_terbaru': ulasan_qs.order_by('-tanggal_dibuat')[:3],
+        'pemilik_rating': round(rating_pemilik['rata'], 1) if rating_pemilik['rata'] else None,
+        'pemilik_total_ulasan': rating_pemilik['total'],
         'is_pemilik': is_pemilik,
         'serupa': serupa,
         'wishlist_ids': _wishlist_ids(request.user),
@@ -113,12 +157,44 @@ def detail(request, pk):
 
 @login_required
 def tambah(request):
+    
     if request.method == 'POST':
         form = BarangForm(request.POST, request.FILES)
+        jumlahBarang = Barang.objects.filter(pemilik = request.user).count()
+        if jumlahBarang >= 20:
+            messages.error(request, "Tidak bisa menambahkan barang karena sudah memenuhi batas")
+            return redirect ('barang:katalog')
+        
         if form.is_valid():
             barang = form.save(commit=False)
             barang.pemilik = request.user
+            
+            # Ambil centang metode pengambilan
+            is_cod = 'metode_cod' in request.POST
+            is_kurir = 'metode_kurir' in request.POST
+            if is_cod and is_kurir:
+                barang.metode_pengambilan = Barang.MetodePengambilan.KEDUANYA
+            elif is_kurir:
+                barang.metode_pengambilan = Barang.MetodePengambilan.KURIR
+            else:
+                barang.metode_pengambilan = Barang.MetodePengambilan.COD
+            nama_tempat = request.POST.get('nama_tempat', '').strip()
+            lat = request.POST.get('latitude')
+            lng = request.POST.get('longitude')
+            alamat = request.POST.get('alamat_lengkap', '').strip()
+            # Jika tidak dicentang COD, kosongkan lokasi
+            if not is_cod:
+                barang.lokasi = None
+            elif nama_tempat and lat and lng:
+                lokasi_obj, _ = Lokasi.objects.get_or_create(
+                    nama_tempat=nama_tempat,
+                    latitude=float(lat),
+                    longitude=float(lng),
+                    defaults={'alamat_lengkap': alamat}
+                )
+                barang.lokasi = lokasi_obj
             barang.save()
+
             form.simpan_foto(barang)
             messages.success(request, f'"{barang.judul}" berhasil ditambahkan ke katalog.')
             return redirect(barang)
@@ -137,7 +213,44 @@ def edit(request, pk):
     if request.method == 'POST':
         form = BarangForm(request.POST, request.FILES, instance=barang)
         if form.is_valid():
-            form.save()
+            barang = form.save(commit=False)
+            
+            # Ambil centang metode pengambilan
+            is_cod = 'metode_cod' in request.POST
+            is_kurir = 'metode_kurir' in request.POST
+            if is_cod and is_kurir:
+                barang.metode_pengambilan = Barang.MetodePengambilan.KEDUANYA
+            elif is_kurir:
+                barang.metode_pengambilan = Barang.MetodePengambilan.KURIR
+            else:
+                barang.metode_pengambilan = Barang.MetodePengambilan.COD
+
+            nama_tempat = request.POST.get('nama_tempat', '').strip()
+            lat = request.POST.get('latitude')
+            lng = request.POST.get('longitude')
+            alamat = request.POST.get('alamat_lengkap', '').strip()
+
+            # Jika tidak dicentang COD, kosongkan lokasi
+            if not is_cod:
+                barang.lokasi = None
+            elif nama_tempat:
+                try:
+                    lat_val = float(lat) if lat else -6.3685
+                    lng_val = float(lng) if lng else 106.8245
+                except (ValueError, TypeError):
+                    lat_val, lng_val = -6.3685, 106.8245
+
+                lokasi_obj, _ = Lokasi.objects.get_or_create(
+                    nama_tempat=nama_tempat,
+                    latitude=lat_val,
+                    longitude=lng_val,
+                    defaults={'alamat_lengkap': alamat}
+                )
+                barang.lokasi = lokasi_obj
+            barang.save()
+            # commit=False tidak menyimpan foto, jadi foto baru/dihapus diproses di sini.
+            form.simpan_foto(barang)
+
             messages.success(request, 'Perubahan berhasil disimpan.')
             return redirect(barang)
     else:
@@ -231,6 +344,13 @@ def toggle_wishlist(request, pk):
         return redirect(login_url)
 
     barang = get_object_or_404(Barang, pk=pk)
+
+    if barang.pemilik == request.user:
+        messages.error("Tidak Boleh menambahkan barang sendiri ke dalam wishlist")
+        if is_ajax:
+            return JsonResponse({'barang': barang}, status=401)
+        return redirect(request, 'barang:katalog')
+
     item, dibuat = Wishlist.objects.get_or_create(user=request.user, barang=barang)
     if not dibuat:
         item.delete()
