@@ -1,4 +1,7 @@
+from django.db import transaction
 from rest_framework import serializers
+
+from lokasi.models import Lokasi
 
 from .models import Barang, FotoBarang, Wishlist
 
@@ -31,6 +34,11 @@ class BarangSerializer(serializers.ModelSerializer):
     pemilik_username = serializers.CharField(source='pemilik.username', read_only=True)
     foto = FotoBarangSerializer(many=True, read_only=True)
     lokasi = serializers.SerializerMethodField()
+    nama_tempat = serializers.CharField(max_length=150, required=False, allow_blank=True, write_only=True)
+    lokasi_nama = serializers.CharField(max_length=150, required=False, allow_blank=True, write_only=True)
+    alamat_lengkap = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    latitude = serializers.FloatField(required=False, allow_null=True, write_only=True)
+    longitude = serializers.FloatField(required=False, allow_null=True, write_only=True)
     is_pemilik = serializers.SerializerMethodField()
     di_wishlist = serializers.SerializerMethodField()
 
@@ -45,6 +53,7 @@ class BarangSerializer(serializers.ModelSerializer):
             'status', 'status_label',
             'metode_pengambilan', 'metode_pengambilan_label',
             'lokasi',
+            'nama_tempat', 'lokasi_nama', 'alamat_lengkap', 'latitude', 'longitude',
             'pemilik_id', 'pemilik_username',
             'foto', 'is_pemilik', 'di_wishlist',
             'jumlah_dilihat', 'created_at', 'updated_at',
@@ -90,6 +99,20 @@ class BarangSerializer(serializers.ModelSerializer):
         if tipe == Barang.Tipe.DONASI:
             attrs['harga'] = 0
 
+        field_lokasi = ('nama_tempat', 'lokasi_nama', 'alamat_lengkap', 'latitude', 'longitude')
+        ada_input_lokasi = any(field in attrs for field in field_lokasi)
+        nama_tempat = (attrs.get('nama_tempat') or attrs.get('lokasi_nama') or '').strip()
+        ada_latitude = attrs.get('latitude') is not None
+        ada_longitude = attrs.get('longitude') is not None
+        if ada_latitude != ada_longitude:
+            raise serializers.ValidationError(
+                {'latitude': 'Latitude dan longitude harus dikirim bersama.'}
+            )
+        if ada_input_lokasi and (not nama_tempat or not ada_latitude):
+            raise serializers.ValidationError(
+                {'nama_tempat': 'Nama tempat dan koordinat wajib diisi bersama.'}
+            )
+
         # cek foto yang dikirim dari HP (field multipart bernama "foto", boleh lebih dari satu)
         request = self.context.get('request')
         files = request.FILES.getlist('foto') if request else []
@@ -106,6 +129,33 @@ class BarangSerializer(serializers.ModelSerializer):
         if total > MAKS_FOTO:
             raise serializers.ValidationError({'foto': f'Maksimal {MAKS_FOTO} foto per barang.'})
         return attrs
+
+    def _ambil_data_lokasi(self, validated_data):
+        nama_tempat = validated_data.pop('nama_tempat', '').strip()
+        lokasi_nama = validated_data.pop('lokasi_nama', '').strip()
+        alamat_lengkap = validated_data.pop('alamat_lengkap', '')
+        latitude = validated_data.pop('latitude', None)
+        longitude = validated_data.pop('longitude', None)
+
+        if not nama_tempat:
+            nama_tempat = lokasi_nama
+        if not nama_tempat:
+            return None
+        return {
+            'nama_tempat': nama_tempat,
+            'alamat_lengkap': alamat_lengkap,
+            'latitude': latitude,
+            'longitude': longitude,
+        }
+
+    def _get_or_create_lokasi(self, data):
+        lokasi, _ = Lokasi.objects.get_or_create(
+            nama_tempat=data['nama_tempat'],
+            latitude=data['latitude'],
+            longitude=data['longitude'],
+            defaults={'alamat_lengkap': data['alamat_lengkap']},
+        )
+        return lokasi
 
     def _hapus_foto_ids(self):
         # id foto lama yang mau dihapus saat edit, dikirim sebagai field "hapus_foto" (boleh berulang)
@@ -134,12 +184,26 @@ class BarangSerializer(serializers.ModelSerializer):
             FotoBarang.objects.create(barang=barang, gambar=f, urutan=urutan_awal + i)
 
     def create(self, validated_data):
-        barang = super().create(validated_data)
+        data_lokasi = self._ambil_data_lokasi(validated_data)
+        with transaction.atomic():
+            barang = super().create(validated_data)
+            if data_lokasi:
+                barang.lokasi = self._get_or_create_lokasi(data_lokasi)
+                barang.save(update_fields=['lokasi', 'updated_at'])
         self._simpan_foto(barang)
         return barang
 
     def update(self, instance, validated_data):
-        barang = super().update(instance, validated_data)
+        data_lokasi = self._ambil_data_lokasi(validated_data)
+        metode = validated_data.get(
+            'metode_pengambilan', instance.metode_pengambilan
+        )
+        with transaction.atomic():
+            if metode == Barang.MetodePengambilan.KURIR:
+                instance.lokasi = None
+            elif data_lokasi:
+                instance.lokasi = self._get_or_create_lokasi(data_lokasi)
+            barang = super().update(instance, validated_data)
         self._simpan_foto(barang)
         return barang
 
